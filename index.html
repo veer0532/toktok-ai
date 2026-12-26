@@ -6,9 +6,11 @@
   <title>TokTok AI - Hospital Desk</title>
   <style>
     body { font-family: Arial, sans-serif; background: #f4f7fb; margin: 0; padding: 20px; }
-    .container { max-width: 700px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .container { max-width: 760px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
     h1 { color: #0f4c81; margin-top: 0; }
     .card { border: 1px solid #e1e8f0; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 160px; }
     input, select, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box; }
     button { background: #0f4c81; color: white; border: none; font-weight: bold; cursor: pointer; }
     button:hover { background: #09355c; }
@@ -22,18 +24,21 @@
   <div class="container">
     <h1>TokTok AI — Hospital Queue & Status</h1>
 
-    <!-- Doctor Status Box -->
     <div class="card">
-      <h3>1. Live Doctor Availability</h3>
-      <select id="docStatusSelect">
-        <option value="Available">Dr. Sharma — Available</option>
-        <option value="Late (20 min)">Dr. Sharma — 20 min Late</option>
-        <option value="In Emergency">Dr. Sharma — In Emergency</option>
-      </select>
-      <p id="liveStatus">Current Status: <span class="badge avail">Available</span></p>
+      <h3>1. Live Doctor Availability (D1 Sync)</h3>
+      <div class="row">
+        <select id="docSelect"></select>
+        <select id="docStatus">
+          <option value="Available">Available</option>
+          <option value="Late">Late</option>
+          <option value="Emergency">Emergency</option>
+        </select>
+        <input type="number" id="docDelay" placeholder="Delay (min)" min="0" value="0" />
+      </div>
+      <button onclick="updateDoctorStatus()">Doctor Status Save Karein</button>
+      <p id="liveStatus">Loading status...</p>
     </div>
 
-    <!-- Patient Entry Form -->
     <div class="card">
       <h3>2. Naya Patient Token Banayein</h3>
       <input type="text" id="pName" placeholder="Patient ka Naam" />
@@ -42,53 +47,102 @@
       <button onclick="generateToken()">Token Generate Karein</button>
     </div>
 
-    <!-- Live Queue -->
     <div class="card">
-      <h3>3. Live Queue (Patients)</h3>
-      <div id="queueList">Abhi koi patient queue mein nahi hai.</div>
+      <h3>3. Live Queue (Database Se)</h3>
+      <div id="queueList">Loading...</div>
     </div>
   </div>
 
   <script>
-    let tokenCount = 100;
-    const queue = [];
+    let doctorsData = [];
 
-    document.getElementById('docStatusSelect').addEventListener('change', function() {
-      const val = this.value;
-      const cls = val === 'Available' ? 'avail' : 'late';
-      document.getElementById('liveStatus').innerHTML = `Current Status: <span class="badge ${cls}">${val}</span>`;
-    });
+    async function loadData() {
+      const res = await fetch('/api/tokens');
+      const data = await res.json();
+      doctorsData = data.doctors || [];
 
-    function generateToken() {
+      const select = document.getElementById('docSelect');
+      const currentId = select.value || (doctorsData[0] && doctorsData[0].id);
+      select.innerHTML = doctorsData.map(d =>
+        `<option value="${d.id}">${d.name} (${d.department})</option>`
+      ).join('');
+      if (currentId) select.value = currentId;
+
+      renderDoctorStatus();
+      renderQueue(data.tokens || []);
+    }
+
+    function renderDoctorStatus() {
+      const id = Number(document.getElementById('docSelect').value);
+      const doc = doctorsData.find(d => Number(d.id) === id);
+      if (!doc) return;
+
+      document.getElementById('docStatus').value = doc.status;
+      document.getElementById('docDelay').value = doc.delay_minutes || 0;
+      const cls = doc.status === 'Available' ? 'avail' : 'late';
+      const delayText = doc.delay_minutes ? ` (+${doc.delay_minutes} min)` : '';
+      document.getElementById('liveStatus').innerHTML =
+        `Current Status: <span class="badge ${cls}">${doc.status}${delayText}</span>`;
+    }
+
+    async function updateDoctorStatus() {
+      const doctor_id = document.getElementById('docSelect').value;
+      const status = document.getElementById('docStatus').value;
+      const delay_minutes = document.getElementById('docDelay').value;
+
+      await fetch('/api/tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_doctor', doctor_id, status, delay_minutes })
+      });
+      await loadData();
+    }
+
+    async function generateToken() {
       const name = document.getElementById('pName').value.trim();
       const phone = document.getElementById('pPhone').value.trim();
-      const problem = document.getElementById('pProblem').value.trim();
+      const symptoms = document.getElementById('pProblem').value.trim();
+      const doctor_id = document.getElementById('docSelect').value;
 
       if (!name || !phone) {
         alert('Kripya naam aur mobile number dalein.');
         return;
       }
 
-      tokenCount++;
-      const status = document.getElementById('docStatusSelect').value;
-      queue.push({ token: tokenCount, name, phone, problem, status });
+      const res = await fetch('/api/tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, phone, symptoms, doctor_id })
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        alert(out.error || 'Error');
+        return;
+      }
 
       document.getElementById('pName').value = '';
       document.getElementById('pPhone').value = '';
       document.getElementById('pProblem').value = '';
-
-      renderQueue();
+      await loadData();
+      alert(`Token #${out.token_number} save ho gaya!`);
     }
 
-    function renderQueue() {
+    function renderQueue(tokens) {
       const list = document.getElementById('queueList');
-      list.innerHTML = queue.map(q => `
+      if (!tokens.length) {
+        list.innerHTML = 'Abhi koi patient queue mein nahi hai.';
+        return;
+      }
+      list.innerHTML = tokens.map(t => `
         <div class="token-item">
-          <strong>Token #${q.token}</strong> — ${q.name} (${q.phone})<br/>
-          <small>Problem: ${q.problem || 'Not specified'} | Doctor: ${q.status}</small>
+          <strong>Token #${t.token_number}</strong> — ${t.patient_name || ''} (${t.patient_phone || ''})<br/>
+          <small>Doctor: ${t.doctor_name || ''} (${t.doctor_status || ''}) | Problem: ${t.symptoms || 'Not specified'} | Status: ${t.status}</small>
         </div>
       `).join('');
     }
+
+    document.getElementById('docSelect').addEventListener('change', renderDoctorStatus);
+    loadData();
   </script>
 </body>
 </html>
