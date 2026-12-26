@@ -1,0 +1,11 @@
+name = "toktok-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-17"
+
+[assets]
+directory = "."
+
+[[d1_databases]]
+binding = "DB"
+database_name = "toktok-db"
+database_id = "5ed31156-4e8d-4ca0-93ac-481b008e07d5"
